@@ -1,0 +1,1938 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>فرسان المعركة — لعبة تصويب منظور أول 60 FPS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* No backdrop-filter blur on HUD to keep mobile GPU frame times low */
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #5c7c99;
+            font-family: "Inter", system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #game-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            z-index: 1;
+        }
+        .hud-panel {
+            background: rgba(15, 23, 42, 0.84);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+        }
+        .mode-pill.active {
+            background: linear-gradient(to left, #f59e0b, #ea580c);
+            color: #0f172a;
+            border-color: transparent;
+        }
+        .skin-card.selected {
+            border-color: #fbbf24;
+            box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.45);
+            background: rgba(30, 41, 59, 0.98);
+        }
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 30px;
+            height: 30px;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 25;
+        }
+        #crosshair.ads {
+            transform: translate(-50%, -50%) scale(0.55);
+        }
+        #crosshair.locked .ch-line {
+            background: #ef4444;
+        }
+        .ch-line {
+            position: absolute;
+            background: rgba(15, 23, 42, 0.92);
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.88);
+            border-radius: 999px;
+        }
+        .ch-t { top: 0; left: 50%; width: 2px; height: 8px; transform: translateX(-50%); }
+        .ch-b { bottom: 0; left: 50%; width: 2px; height: 8px; transform: translateX(-50%); }
+        .ch-l { left: 0; top: 50%; width: 8px; height: 2px; transform: translateY(-50%); }
+        .ch-r { right: 0; top: 50%; width: 8px; height: 2px; transform: translateY(-50%); }
+        .ch-dot {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 5px; height: 5px;
+            border-radius: 999px;
+            background: #f59e0b;
+            border: 1px solid #0f172a;
+            transform: translate(-50%, -50%);
+        }
+        #hitmarker {
+            position: fixed;
+            top: 50%; left: 50%;
+            width: 24px; height: 24px;
+            transform: translate(-50%, -50%) rotate(45deg);
+            pointer-events: none;
+            opacity: 0;
+            z-index: 26;
+        }
+        #hitmarker::before, #hitmarker::after {
+            content: '';
+            position: absolute;
+            background: #ef4444;
+            border-radius: 2px;
+        }
+        #hitmarker::before { left: 10px; top: 0; width: 4px; height: 24px; }
+        #hitmarker::after { top: 10px; left: 0; width: 24px; height: 4px; }
+        #damage-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 20;
+            opacity: 0;
+            background: radial-gradient(circle, transparent 52%, rgba(220, 38, 38, 0.55) 100%);
+        }
+        #scope-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 18;
+            opacity: 0;
+            background: radial-gradient(circle, transparent 36%, rgba(15, 23, 42, 0.72) 82%);
+            transition: opacity 0.14s ease;
+        }
+        #scope-overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 22;
+            opacity: 0;
+            transition: opacity 0.14s ease;
+            background: radial-gradient(circle at center, transparent 24%, rgba(2, 6, 23, 0.86) 52%, rgba(2, 6, 23, 0.98) 100%);
+        }
+        #scope-overlay.active {
+            opacity: 1;
+        }
+        .scope-ring {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: min(74vmin, 560px);
+            height: min(74vmin, 560px);
+            transform: translate(-50%, -50%);
+            border-radius: 999px;
+            border: 2px solid rgba(251, 191, 36, 0.62);
+            box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.72), inset 0 0 36px rgba(0, 0, 0, 0.75);
+        }
+        .scope-h {
+            position: absolute;
+            top: 50%; left: 0; right: 0;
+            height: 1px;
+            background: rgba(251, 191, 36, 0.45);
+        }
+        .scope-v {
+            position: absolute;
+            left: 50%; top: 0; bottom: 0;
+            width: 1px;
+            background: rgba(251, 191, 36, 0.45);
+        }
+        .scope-center-dot {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 7px; height: 7px;
+            border-radius: 999px;
+            background: #ef4444;
+            box-shadow: 0 0 8px rgba(239, 68, 68, 0.95);
+            transform: translate(-50%, -50%);
+        }
+        .scope-tick {
+            position: absolute;
+            background: rgba(251, 191, 36, 0.75);
+        }
+        #joystick {
+            position: relative;
+            width: 118px;
+            height: 118px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.58);
+            border: 2px solid rgba(255, 255, 255, 0.35);
+            touch-action: none;
+        }
+        #joystick-knob {
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 48px; height: 48px;
+            margin-left: -24px; margin-top: -24px;
+            border-radius: 999px;
+            background: radial-gradient(circle at 35% 30%, #fbbf24, #d97706);
+            border: 2px solid #fff;
+            pointer-events: none;
+        }
+        #fire-btn {
+            width: 122px;
+            height: 122px;
+            border-radius: 999px;
+            background: radial-gradient(circle at 35% 30%, #f97316, #dc2626);
+            border: 3px solid rgba(255, 255, 255, 0.65);
+            touch-action: none;
+        }
+        #fire-btn.active {
+            transform: scale(0.95);
+        }
+        .touch-ctrl-btn {
+            background: rgba(15, 23, 42, 0.85);
+            border: 1.5px solid rgba(255, 255, 255, 0.35);
+            touch-action: none;
+        }
+        .float-pop {
+            animation: floatUp 0.75s ease-out forwards;
+        }
+        @keyframes floatUp {
+            0% { opacity: 1; transform: translate(-50%, 0) scale(0.92); }
+            100% { opacity: 0; transform: translate(-50%, -48px) scale(1.1); }
+        }
+    </style>
+</head>
+<body class="bg-slate-800 text-white">
+    <!-- 3D WebGL Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Non-blocking Fallback Banner -->
+    <div id="fallback-banner" class="hidden fixed top-16 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 max-w-lg rounded-2xl bg-amber-950/95 border border-amber-400/50 text-amber-100 px-4 py-2.5 text-xs font-bold z-40 flex items-center justify-between gap-2">
+        <span id="fallback-msg">وضع المعاينة الآمن نشط: تعذر تهيئة محرك 3D/WebGL، لكن الواجهة والغرف تعمل دون تعليق.</span>
+        <button id="btn-retry-3d" type="button" class="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-black shrink-0 cursor-pointer">إعادة المحاولة</button>
+    </div>
+
+    <!-- Overlays -->
+    <div id="damage-vignette"></div>
+    <div id="scope-vignette"></div>
+    <div id="scope-overlay" aria-hidden="true">
+        <div class="scope-ring">
+            <div class="scope-h"></div>
+            <div class="scope-v"></div>
+            <div class="scope-center-dot"></div>
+            <div class="scope-tick" style="top:50%;left:18%;width:10px;height:2px;transform:translateY(-50%);"></div>
+            <div class="scope-tick" style="top:50%;right:18%;width:10px;height:2px;transform:translateY(-50%);"></div>
+            <div class="scope-tick" style="left:50%;top:18%;width:2px;height:10px;transform:translateX(-50%);"></div>
+            <div class="scope-tick" style="left:50%;bottom:18%;width:2px;height:10px;transform:translateX(-50%);"></div>
+            <div id="scope-telemetry" class="absolute bottom-6 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-slate-950/85 border border-amber-400/40 text-[11px] font-black text-amber-300" dir="ltr">
+                2X ZOOM • SCAN
+            </div>
+        </div>
+    </div>
+    <div id="crosshair">
+        <div class="ch-line ch-t"></div>
+        <div class="ch-line ch-b"></div>
+        <div class="ch-line ch-l"></div>
+        <div class="ch-line ch-r"></div>
+        <div class="ch-dot"></div>
+    </div>
+    <div id="hitmarker"></div>
+    <div id="float-layer" class="fixed inset-0 pointer-events-none z-30"></div>
+
+    <!-- Top HUD -->
+    <div id="hud-top" class="fixed top-0 inset-x-0 p-2.5 sm:p-3 flex items-start justify-between gap-2 pointer-events-none z-30">
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <div class="hud-panel rounded-xl px-2.5 py-1.5 text-xs font-black text-amber-400">فرسان المعركة</div>
+            <div class="hud-panel rounded-xl px-3 py-1.5 flex items-center gap-2">
+                <span class="text-xs text-rose-400 font-black">♥</span>
+                <div class="w-20 sm:w-28 h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="hp-bar" class="h-full bg-emerald-400" style="width: 100%;"></div>
+                </div>
+                <span id="hp-text" class="text-xs font-black text-white">100</span>
+            </div>
+            <div class="hud-panel rounded-xl px-2.5 py-1.5 text-xs font-black text-amber-300">نقاط: <span id="score-text">0</span></div>
+            <div class="hud-panel rounded-xl px-2.5 py-1.5 text-xs font-black text-sky-300">موجة: <span id="wave-text">1</span></div>
+            <div id="lock-badge" class="hud-panel rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-300">تثبيت: جاهز</div>
+        </div>
+
+        <div class="flex items-center gap-1.5 pointer-events-auto">
+            <div id="net-badge" class="hud-panel rounded-lg px-2 py-1.5 text-[11px] font-bold text-sky-300" style="display: none;">فردي</div>
+            <button id="btn-scoreboard" type="button" class="hud-panel hover:bg-slate-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer" style="display: none;">النتائج</button>
+            <div id="fps-counter" class="hud-panel rounded-lg px-2.5 py-1.5 text-xs font-black text-emerald-400" dir="ltr">60 FPS</div>
+            <button id="btn-audio" type="button" class="hud-panel hover:bg-slate-700 text-[11px] font-bold px-2 py-1.5 rounded-lg text-emerald-300 cursor-pointer" title="الصوت">🔊</button>
+            <button id="btn-fps-lock" type="button" class="hud-panel hover:bg-slate-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg text-amber-300 cursor-pointer">60 FPS</button>
+            <button id="btn-gfx" type="button" class="hud-panel hover:bg-slate-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer">⚡ خفيف</button>
+            <button id="btn-toggle-touch" type="button" class="hud-panel hover:bg-slate-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer">🎮</button>
+            <button id="btn-pause" type="button" class="hud-panel hover:bg-slate-700 text-xs font-black w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer">❚❚</button>
+        </div>
+    </div>
+
+    <!-- Bottom Ammo HUD -->
+    <div id="hud-ammo" class="fixed bottom-3 left-1/2 -translate-x-1/2 hud-panel rounded-2xl px-4 py-2 flex items-center gap-3 pointer-events-none z-30">
+        <span id="reload-status" class="text-xs font-black text-amber-400">الذخيرة</span>
+        <span class="text-xl font-black text-white" dir="ltr"><span id="ammo-mag">30</span> / <span id="ammo-res" class="text-slate-300 text-sm">90</span></span>
+    </div>
+
+    <!-- Wide Mobile Touch Controls -->
+    <div id="touch-layer" class="fixed inset-0 pointer-events-none z-20" style="display: none;">
+        <div id="look-zone" class="fixed inset-y-0 right-0 w-[72vw] pointer-events-auto"></div>
+
+        <div class="fixed bottom-6 left-5 pointer-events-auto">
+            <div id="joystick">
+                <div id="joystick-knob"></div>
+            </div>
+        </div>
+
+        <button id="btn-reload" type="button" class="touch-ctrl-btn fixed top-16 right-4 w-12 h-12 rounded-full text-xs font-black flex items-center justify-center pointer-events-auto">
+            تعبئة
+        </button>
+
+        <button id="btn-scope" type="button" class="touch-ctrl-btn fixed top-32 right-4 px-3 h-11 rounded-full text-xs font-black text-amber-300 flex items-center justify-center pointer-events-auto">
+            سكوب
+        </button>
+
+        <div class="fixed bottom-6 right-6 pointer-events-auto">
+            <button id="fire-btn" type="button" class="flex flex-col items-center justify-center text-white font-black shadow-lg">
+                <span class="text-lg">ضرب</span>
+                <span class="text-[10px] opacity-90">سحب + تثبيت</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Start Screen / Lobby -->
+    <div id="start-screen" class="fixed inset-0 flex items-center justify-center bg-slate-950/88 p-4 overflow-y-auto pointer-events-auto" style="z-index: 9999;">
+        <div class="w-full max-w-md rounded-3xl bg-slate-900 border border-white/15 p-5 sm:p-6 text-center space-y-4 my-auto">
+            <div>
+                <h1 class="text-3xl sm:text-4xl font-black text-amber-400">فرسان المعركة</h1>
+                <p class="text-xs sm:text-sm text-slate-300 mt-1">ساحة 200×200 • سكوب 2X/4X • سحب وتثبيت الهدف • أونلاين</p>
+            </div>
+
+            <!-- Fighter Name & Skin Summary -->
+            <div class="rounded-2xl bg-slate-800/85 border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2 text-right">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span id="lobby-skin-swatch" class="w-5 h-5 rounded-full border-2 border-amber-300 shrink-0" style="background:#c28236;"></span>
+                    <div class="truncate">
+                        <div id="lobby-fighter-name" class="text-xs font-black text-white truncate">فارس</div>
+                        <div id="lobby-skin-name" class="text-[10px] text-amber-300 font-bold truncate">الصحراء الذهبية</div>
+                    </div>
+                </div>
+                <button id="btn-edit-profile" type="button" class="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-[11px] font-black text-amber-300 shrink-0 cursor-pointer">
+                    الاسم والسكن
+                </button>
+            </div>
+
+            <!-- Mode Switch -->
+            <div class="grid grid-cols-2 gap-2">
+                <button id="mode-solo-btn" type="button" class="mode-pill active py-2.5 rounded-xl border border-white/15 bg-slate-800 text-xs font-black cursor-pointer">
+                    فردي (ضد البوتات)
+                </button>
+                <button id="mode-online-btn" type="button" class="mode-pill py-2.5 rounded-xl border border-white/15 bg-slate-800 text-xs font-black cursor-pointer">
+                    أونلاين (غرف متعددة)
+                </button>
+            </div>
+
+            <!-- Online Room Panel -->
+            <div id="online-lobby-panel" class="hidden rounded-2xl bg-slate-800/90 border border-white/10 p-3.5 space-y-2.5 text-right">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="font-bold text-slate-300">حالة الاتصال:</span>
+                    <span id="lobby-net-status" class="font-black text-amber-300">غير متصل</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input id="player-name-input" type="text" maxlength="16" placeholder="اسم الفارس"
+                        class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-amber-400">
+                    <div class="flex gap-1.5">
+                        <input id="room-code-input" type="text" maxlength="14" placeholder="كود الغرفة" dir="ltr"
+                            class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs font-black text-amber-300 uppercase focus:outline-none focus:border-amber-400">
+                        <button id="btn-create-room" type="button" class="px-2.5 py-2 rounded-xl bg-amber-500 text-slate-950 text-[11px] font-black shrink-0 cursor-pointer">إنشاء</button>
+                    </div>
+                </div>
+                <div class="flex gap-1.5">
+                    <button id="btn-join-room" type="button" class="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-black cursor-pointer">انضمام للغرفة</button>
+                    <button id="btn-copy-invite" type="button" class="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-black cursor-pointer">نسخ الدعوة</button>
+                </div>
+                <input id="ws-url-input" type="text" placeholder="رابط WebSocket اختياري (مثال: wss://...)" dir="ltr"
+                    class="w-full rounded-xl bg-slate-900/80 border border-white/10 px-3 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-sky-400">
+                <div id="invite-feedback" class="text-[11px] text-emerald-400 font-bold h-4"></div>
+            </div>
+
+            <button id="playBtn" type="button" onclick="window.launchGame(event)" ontouchend="window.launchGame(event)"
+                class="w-full py-3.5 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-600 text-slate-950 font-black text-xl shadow-lg cursor-pointer">
+                العب الآن
+            </button>
+
+            <div class="text-[11px] text-slate-400 leading-relaxed">
+                كمبيوتر: WASD للمشي • كليك يمين أو Q/Shift للسكوب • R للتعبئة • Tab للنتائج<br>
+                موبايل: جويستيك يسار • سحب من زر الضرب مع تثبيت • زر سكوب 2X/4X
+            </div>
+        </div>
+    </div>
+
+    <!-- Pause Screen -->
+    <div id="pause-screen" class="fixed inset-0 items-center justify-center bg-slate-950/82 p-4" style="display: none; z-index: 9999;">
+        <div class="w-full max-w-sm rounded-3xl bg-slate-900 border border-white/15 p-6 text-center space-y-4">
+            <h2 class="text-2xl font-black text-amber-400">إيقاف مؤقت — فرسان المعركة</h2>
+            <div class="text-right">
+                <div class="flex justify-between text-xs font-bold text-slate-300 mb-1.5">
+                    <span>الحساسية (Sensitivity)</span>
+                    <span id="sens-val" class="text-amber-400" dir="ltr">1.6x</span>
+                </div>
+                <input id="sens-slider" type="range" min="0.6" max="3.6" step="0.1" value="1.6" class="w-full accent-amber-500">
+            </div>
+            <div class="text-right">
+                <div class="flex justify-between text-xs font-bold text-slate-300 mb-1.5">
+                    <span>حساسية السكوب (Scoped Sens)</span>
+                    <span id="scope-sens-val" class="text-sky-300" dir="ltr">0.55x</span>
+                </div>
+                <input id="scope-sens-slider" type="range" min="0.25" max="1.0" step="0.05" value="0.55" class="w-full accent-sky-400">
+            </div>
+            <div class="flex flex-col gap-2">
+                <button id="btn-resume" type="button" class="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-lg cursor-pointer">متابعة</button>
+                <button id="btn-pause-profile" type="button" class="w-full py-2.5 rounded-xl bg-amber-900/70 hover:bg-amber-800 text-amber-200 font-bold cursor-pointer">تغيير الاسم والسكن</button>
+                <button id="btn-pause-online" type="button" class="w-full py-2.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white font-bold cursor-pointer">لوبي الأونلاين / الغرفة</button>
+                <button id="btn-restart-pause" type="button" class="w-full py-2.5 rounded-xl bg-slate-800 text-white font-bold cursor-pointer">إعادة اللعب</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Two-Step Onboarding Modal -->
+    <div id="onboarding-modal" class="fixed inset-0 items-center justify-center bg-slate-950/92 p-4 pointer-events-auto" style="display: none; z-index: 100000;">
+        <div class="w-full max-w-md rounded-3xl bg-slate-900 border border-amber-400/30 p-5 sm:p-6 text-right space-y-4">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-black text-amber-400">فرسان المعركة • هوية الفارس</span>
+                <span id="onboarding-step-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300">الخطوة 1 من 2</span>
+            </div>
+
+            <div id="onboarding-step-name" class="space-y-3">
+                <h2 class="text-2xl font-black text-white">اكتب اسمك</h2>
+                <p class="text-xs text-slate-400 leading-relaxed">يظهر اسمك فوق رأسك لجميع اللاعبين في الأونلاين وفي لوحة النتائج.</p>
+                <input id="onboarding-name-input" type="text" maxlength="16" placeholder="مثال: صقر الصحراء"
+                    class="w-full rounded-2xl bg-slate-800 border border-white/15 px-4 py-3 text-sm font-bold text-white focus:outline-none focus:border-amber-400">
+                <div id="onboarding-name-error" class="hidden text-xs font-bold text-rose-400">من فضلك اكتب اسمك أولاً.</div>
+                <button id="btn-onboarding-next" type="button" class="w-full py-3 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-600 text-slate-950 font-black text-base cursor-pointer">
+                    التالي: اختار سكنك
+                </button>
+            </div>
+
+            <div id="onboarding-step-skin" class="hidden space-y-3">
+                <h2 class="text-2xl font-black text-white">اختار سكنك</h2>
+                <p class="text-xs text-slate-400 leading-relaxed">اختر درع وخوذة الفارس ليظهر سكنك في غرف الأونلاين.</p>
+                <div id="skin-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-0.5"></div>
+                <div class="flex items-center gap-2 pt-1">
+                    <button id="btn-onboarding-back" type="button" class="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-xs font-black text-slate-200 cursor-pointer">رجوع</button>
+                    <button id="btn-onboarding-save" type="button" class="flex-1 py-3 rounded-2xl bg-gradient-to-l from-emerald-400 to-amber-500 text-slate-950 font-black text-base cursor-pointer">حفظ والبدء</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Online Scoreboard Modal -->
+    <div id="scoreboard-modal" class="fixed inset-0 items-center justify-center bg-slate-950/85 p-4" style="display: none; z-index: 9999;">
+        <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-white/15 p-5 text-right">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-lg font-black text-amber-400">لوحة نتائج فرسان المعركة</h2>
+                <button id="btn-close-scoreboard" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs font-bold cursor-pointer">إغلاق</button>
+            </div>
+            <div class="text-[11px] text-slate-400 mb-2">
+                الغرفة: <span id="sb-room-code" class="text-amber-300 font-black" dir="ltr">-</span> • الحالة: <span id="sb-status" class="text-sky-300 font-bold">-</span>
+            </div>
+            <div class="overflow-x-auto rounded-xl border border-white/10">
+                <table class="w-full text-xs">
+                    <thead class="bg-slate-800 text-slate-300">
+                        <tr>
+                            <th class="py-2 px-2.5 text-right">الفارس</th>
+                            <th class="py-2 px-2 text-center">قتل</th>
+                            <th class="py-2 px-2 text-center">موت</th>
+                            <th class="py-2 px-2 text-center">الحالة</th>
+                        </tr>
+                    </thead>
+                    <tbody id="scoreboard-body" class="divide-y divide-white/10 bg-slate-900/70"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-screen" class="fixed inset-0 items-center justify-center bg-slate-950/85 p-4" style="display: none; z-index: 9999;">
+        <div class="w-full max-w-sm rounded-3xl bg-slate-900 border border-rose-500/30 p-6 text-center space-y-4">
+            <h2 class="text-3xl font-black text-rose-400">انتهت الجولة — فرسان المعركة</h2>
+            <div class="grid grid-cols-2 gap-2.5">
+                <div class="rounded-2xl bg-slate-800 p-3">
+                    <div class="text-xs text-slate-400">النقاط</div>
+                    <div id="final-score" class="text-2xl font-black text-amber-400">0</div>
+                </div>
+                <div class="rounded-2xl bg-slate-800 p-3">
+                    <div class="text-xs text-slate-400">الموجة</div>
+                    <div id="final-wave" class="text-2xl font-black text-sky-400">1</div>
+                </div>
+            </div>
+            <button id="btn-retry" type="button" class="w-full py-3.5 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-600 text-slate-950 font-black text-lg cursor-pointer">العب مرة أخرى</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+    (function () {
+        'use strict';
+
+        // Storage keys and 5 tactical skins
+        const STORAGE_NAME_KEY = 'forsan_player_name';
+        const STORAGE_SKIN_KEY = 'forsan_skin_id';
+        const STORAGE_ONBOARDED_KEY = 'forsan_onboarded_v1';
+        const STORAGE_ROOM_KEY = 'forsan_room_code';
+        const STORAGE_WS_KEY = 'forsan_ws_url';
+        const STORAGE_MUTE_KEY = 'forsan_audio_muted';
+
+        const TACTICAL_SKINS = [
+            { id: 'desert_gold', name: 'الصحراء الذهبية', armor: 0xc28236, helmet: 0x6b3e16, visor: 0xfbbf24, css: '#c28236', visorCss: '#fbbf24' },
+            { id: 'night_ops', name: 'الظل الليلي', armor: 0x243447, helmet: 0x0f172a, visor: 0x38bdf8, css: '#243447', visorCss: '#38bdf8' },
+            { id: 'crimson_storm', name: 'العاصفة القرمزية', armor: 0x8f2424, helmet: 0x450a0a, visor: 0xfb7185, css: '#8f2424', visorCss: '#fb7185' },
+            { id: 'arctic_frost', name: 'الجليد القطبي', armor: 0x9fb3c8, helmet: 0x334155, visor: 0x22d3ee, css: '#9fb3c8', visorCss: '#22d3ee' },
+            { id: 'emerald_vanguard', name: 'الزمرد التكتيكي', armor: 0x1b6b52, helmet: 0x064e3b, visor: 0x6ee7b7, css: '#1b6b52', visorCss: '#6ee7b7' }
+        ];
+
+        function getSkinById(id) {
+            return TACTICAL_SKINS.find(s => s.id === id) || TACTICAL_SKINS[0];
+        }
+
+        // Gameplay state
+        const MAG_SIZE = 30;
+        const FIRE_RATE = 0.12;
+        const RELOAD_TIME = 1.35;
+
+        let launchGuard = 0;
+        let engineStartHandler = null;
+        let engineReady = false;
+        let gameMode = 'solo';
+        let audioMuted = false;
+        let selectedSkinId = 'desert_gold';
+        let onboardingAutoPlayAfterSave = false;
+
+        let gameState = 'menu';
+        let health = 100, ammoMag = MAG_SIZE, ammoReserve = 90;
+        let score = 0, wave = 1, playerKills = 0, playerDeaths = 0;
+        let isReloading = false, reloadTimer = 0;
+        let fireCooldown = 0, isFiring = false, isADS = false;
+        let scopeZoomLevel = 0; // 0 = hip, 1 = 2x, 2 = 4x
+        let scopedSensitivityScale = 0.55;
+        let sensitivity = 1.6;
+        let muzzleTimer = 0, recoilKick = 0, bobTime = 0;
+
+        let playerPosX = 0, playerPosY = 1.72, playerPosZ = 28;
+        let playerVelY = 0, playerYaw = 0, playerPitch = 0, playerOnGround = true;
+
+        const keys = Object.create(null);
+        let joyX = 0, joyY = 0;
+
+        const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth < 768;
+        let showTouch = isMobile;
+        let gfxMode = 'low';
+        let lock60FPS = true;
+        let adaptiveScale = 1.0;
+
+        const remotePlayers = new Map();
+        const canvasEl = document.getElementById('game-canvas');
+
+        let sceneRef = null;
+        let applyRendererQualityFn = function () {};
+        let rebuildBotVisualsFn = function () {};
+        let spawnTracerFn = function () {};
+        let damagePlayerFn = function () {};
+        let fireWeaponFn = function () {};
+
+        const hpBar = document.getElementById('hp-bar');
+        const hpText = document.getElementById('hp-text');
+        const scoreText = document.getElementById('score-text');
+        const waveText = document.getElementById('wave-text');
+        const ammoMagEl = document.getElementById('ammo-mag');
+        const ammoResEl = document.getElementById('ammo-res');
+        const reloadStatus = document.getElementById('reload-status');
+        const crosshairEl = document.getElementById('crosshair');
+        const lockBadge = document.getElementById('lock-badge');
+        const hitEl = document.getElementById('hitmarker');
+        const dmgVig = document.getElementById('damage-vignette');
+        const scopeVig = document.getElementById('scope-vignette');
+        const scopeOverlay = document.getElementById('scope-overlay');
+        const scopeTelemetry = document.getElementById('scope-telemetry');
+
+        function randomRoomCode() {
+            return 'FORSAN-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+        }
+        function getPlayerName() {
+            const inp = document.getElementById('player-name-input');
+            const v = (inp && inp.value.trim()) || localStorage.getItem(STORAGE_NAME_KEY) || 'فارس';
+            return v.slice(0, 16);
+        }
+        function getRoomCode() {
+            const inp = document.getElementById('room-code-input');
+            const v = (inp && inp.value.trim()) || localStorage.getItem(STORAGE_ROOM_KEY) || randomRoomCode();
+            return v.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 14) || 'FORSAN-ROOM';
+        }
+        function getActiveLookSensitivity() {
+            return isADS ? sensitivity * scopedSensitivityScale : sensitivity;
+        }
+
+        function setScopeState(enabled, zoomTier) {
+            if (enabled) {
+                scopeZoomLevel = zoomTier === 2 ? 2 : (scopeZoomLevel === 2 ? 2 : 1);
+                isADS = true;
+            } else {
+                isADS = false;
+                scopeZoomLevel = 0;
+            }
+            const btnScope = document.getElementById('btn-scope');
+            if (btnScope) {
+                if (!isADS) {
+                    btnScope.textContent = 'سكوب';
+                    btnScope.className = 'touch-ctrl-btn fixed top-32 right-4 px-3 h-11 rounded-full text-xs font-black text-amber-300 flex items-center justify-center pointer-events-auto';
+                } else if (scopeZoomLevel === 2) {
+                    btnScope.textContent = '4X';
+                    btnScope.className = 'touch-ctrl-btn fixed top-32 right-4 px-3 h-11 rounded-full text-xs font-black bg-amber-500 text-slate-950 border-amber-200 flex items-center justify-center pointer-events-auto';
+                } else {
+                    btnScope.textContent = '2X';
+                    btnScope.className = 'touch-ctrl-btn fixed top-32 right-4 px-3 h-11 rounded-full text-xs font-black bg-sky-500 text-slate-950 border-sky-200 flex items-center justify-center pointer-events-auto';
+                }
+            }
+        }
+
+        function cycleMobileScope() {
+            if (!isADS) setScopeState(true, 1);
+            else if (scopeZoomLevel === 1) setScopeState(true, 2);
+            else setScopeState(false, 0);
+        }
+
+        function syncProfileUI() {
+            const name = getPlayerName();
+            const skin = getSkinById(selectedSkinId);
+            const nameEl = document.getElementById('lobby-fighter-name');
+            const skinEl = document.getElementById('lobby-skin-name');
+            const swatchEl = document.getElementById('lobby-skin-swatch');
+            const inpEl = document.getElementById('player-name-input');
+            if (nameEl) nameEl.textContent = name;
+            if (skinEl) skinEl.textContent = skin.name;
+            if (swatchEl) {
+                swatchEl.style.background = skin.css;
+                swatchEl.style.boxShadow = `inset 0 -5px 0 ${skin.visorCss}`;
+            }
+            if (inpEl && document.activeElement !== inpEl) inpEl.value = name;
+        }
+
+        function renderSkinGrid() {
+            const grid = document.getElementById('skin-grid');
+            if (!grid) return;
+            grid.innerHTML = TACTICAL_SKINS.map(skin => {
+                const active = skin.id === selectedSkinId ? 'selected' : '';
+                return `
+                    <button type="button" data-skin-id="${skin.id}" class="skin-card ${active} rounded-2xl bg-slate-800/90 border border-white/15 p-3 text-right flex items-center gap-2.5 cursor-pointer">
+                        <span class="w-9 h-9 rounded-xl shrink-0 border border-white/25 flex items-center justify-center" style="background:${skin.css};">
+                            <span class="w-5 h-1.5 rounded-full" style="background:${skin.visorCss};"></span>
+                        </span>
+                        <div class="min-w-0">
+                            <div class="text-xs font-black text-white truncate">${skin.name}</div>
+                            <div class="text-[10px] text-slate-400">درع + خوذة</div>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+            grid.querySelectorAll('[data-skin-id]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    selectedSkinId = btn.getAttribute('data-skin-id') || 'desert_gold';
+                    renderSkinGrid();
+                });
+            });
+        }
+
+        function openOnboarding(step, autoPlayAfter) {
+            onboardingAutoPlayAfterSave = Boolean(autoPlayAfter);
+            const modal = document.getElementById('onboarding-modal');
+            const stepName = document.getElementById('onboarding-step-name');
+            const stepSkin = document.getElementById('onboarding-step-skin');
+            const badge = document.getElementById('onboarding-step-badge');
+            const inp = document.getElementById('onboarding-name-input');
+            const err = document.getElementById('onboarding-name-error');
+            if (inp) inp.value = getPlayerName() === 'فارس' && localStorage.getItem(STORAGE_ONBOARDED_KEY) !== '1' ? '' : getPlayerName();
+            if (err) err.classList.add('hidden');
+            if (step === 2) {
+                stepName.classList.add('hidden');
+                stepSkin.classList.remove('hidden');
+                badge.textContent = 'الخطوة 2 من 2';
+                renderSkinGrid();
+            } else {
+                stepSkin.classList.add('hidden');
+                stepName.classList.remove('hidden');
+                badge.textContent = 'الخطوة 1 من 2';
+            }
+            modal.style.display = 'flex';
+        }
+
+        function closeOnboarding() {
+            document.getElementById('onboarding-modal').style.display = 'none';
+        }
+
+        function hideStartScreen() {
+            const el = document.getElementById('start-screen');
+            if (el) { el.style.display = 'none'; el.classList.add('hidden'); }
+        }
+        function showStartScreen() {
+            const el = document.getElementById('start-screen');
+            if (el) { el.classList.remove('hidden'); el.style.display = 'flex'; }
+        }
+        function activateFallbackBanner() {
+            const b = document.getElementById('fallback-banner');
+            if (b) b.classList.remove('hidden');
+        }
+        function reportInitNotice(msg) {
+            const m = document.getElementById('fallback-msg');
+            if (m) m.textContent = msg;
+            activateFallbackBanner();
+        }
+
+        function updateHUD() {
+            hpBar.style.width = `${Math.max(0, health)}%`;
+            hpBar.className = `h-full ${health > 50 ? 'bg-emerald-400' : health > 25 ? 'bg-amber-400' : 'bg-rose-500'}`;
+            hpText.textContent = String(Math.round(health));
+            scoreText.textContent = String(score);
+            waveText.textContent = String(wave);
+            ammoMagEl.textContent = String(ammoMag);
+            ammoResEl.textContent = String(ammoReserve);
+        }
+
+        function floatText(txt, colorClass) {
+            const layer = document.getElementById('float-layer');
+            const d = document.createElement('div');
+            d.className = `float-pop fixed top-[42%] left-1/2 text-lg font-black ${colorClass}`;
+            d.textContent = txt;
+            layer.appendChild(d);
+            setTimeout(() => d.remove(), 760);
+        }
+
+        function syncTouchVisibility() {
+            document.getElementById('touch-layer').style.display = (showTouch && gameState === 'playing') ? 'block' : 'none';
+        }
+
+        function startReloadFn() {
+            if (isReloading || ammoMag >= MAG_SIZE || ammoReserve <= 0) return;
+            isReloading = true; reloadTimer = RELOAD_TIME;
+            reloadStatus.textContent = 'جاري التعبئة...';
+            reloadStatus.classList.add('text-rose-400');
+            if (typeof sfx !== 'undefined') sfx.reload();
+        }
+
+        function togglePause() {
+            const pauseEl = document.getElementById('pause-screen');
+            if (gameState === 'playing') {
+                gameState = 'paused'; isFiring = false; setScopeState(false, 0);
+                try { if (document.pointerLockElement) document.exitPointerLock(); } catch (_) {}
+                pauseEl.style.display = 'flex';
+            } else if (gameState === 'paused') {
+                pauseEl.style.display = 'none'; gameState = 'playing';
+                if (!showTouch && !isMobile) {
+                    try { const pr = canvasEl.requestPointerLock && canvasEl.requestPointerLock(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) {}
+                }
+            }
+        }
+
+        // Synthesized Web Audio "بوم طخ" sound effects (no external files)
+        const sfx = {
+            ctx: null,
+            noiseBuffer: null,
+            init() {
+                if (audioMuted) return;
+                try {
+                    if (!this.ctx) {
+                        const AC = window.AudioContext || window.webkitAudioContext;
+                        if (AC) this.ctx = new AC();
+                    }
+                    if (this.ctx && !this.noiseBuffer) {
+                        const len = Math.floor(this.ctx.sampleRate * 0.25);
+                        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+                        const data = buf.getChannelData(0);
+                        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+                        this.noiseBuffer = buf;
+                    }
+                    if (this.ctx && this.ctx.state === 'suspended') {
+                        const pr = this.ctx.resume();
+                        if (pr && pr.catch) pr.catch(() => {});
+                    }
+                } catch (_) {}
+            },
+            gunshot(ads) {
+                if (audioMuted || !this.ctx) return;
+                try {
+                    const t = this.ctx.currentTime;
+                    // "بوم" low-end punch
+                    const boom = this.ctx.createOscillator();
+                    const boomGain = this.ctx.createGain();
+                    boom.type = 'sine';
+                    boom.frequency.setValueAtTime(ads ? 150 : 135, t);
+                    boom.frequency.exponentialRampToValueAtTime(32, t + 0.14);
+                    boomGain.gain.setValueAtTime(ads ? 0.26 : 0.32, t);
+                    boomGain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+                    boom.connect(boomGain); boomGain.connect(this.ctx.destination);
+                    boom.start(t); boom.stop(t + 0.16);
+
+                    // "طخ" crack transient
+                    if (this.noiseBuffer) {
+                        const noise = this.ctx.createBufferSource();
+                        noise.buffer = this.noiseBuffer;
+                        const filter = this.ctx.createBiquadFilter();
+                        filter.type = 'bandpass';
+                        filter.frequency.setValueAtTime(ads ? 1900 : 1550, t);
+                        filter.Q.setValueAtTime(0.8, t);
+                        const nGain = this.ctx.createGain();
+                        nGain.gain.setValueAtTime(ads ? 0.22 : 0.28, t);
+                        nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+                        noise.connect(filter); filter.connect(nGain); nGain.connect(this.ctx.destination);
+                        noise.start(t); noise.stop(t + 0.12);
+                    }
+                } catch (_) {}
+            },
+            hit(head) {
+                if (audioMuted || !this.ctx) return;
+                try {
+                    const t = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(head ? 1240 : 760, t);
+                    g.gain.setValueAtTime(0.14, t);
+                    g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+                    osc.connect(g); g.connect(this.ctx.destination);
+                    osc.start(t); osc.stop(t + 0.07);
+                } catch (_) {}
+            },
+            reload() {
+                if (audioMuted || !this.ctx) return;
+                try {
+                    const t = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(340, t);
+                    osc.frequency.setValueAtTime(520, t + 0.12);
+                    g.gain.setValueAtTime(0.05, t);
+                    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+                    osc.connect(g); g.connect(this.ctx.destination);
+                    osc.start(t); osc.stop(t + 0.23);
+                } catch (_) {}
+            },
+            empty() {
+                if (audioMuted || !this.ctx) return;
+                try {
+                    const t = this.ctx.currentTime;
+                    const osc = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    osc.type = 'square'; osc.frequency.setValueAtTime(280, t);
+                    g.gain.setValueAtTime(0.06, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+                    osc.connect(g); g.connect(this.ctx.destination);
+                    osc.start(t); osc.stop(t + 0.05);
+                } catch (_) {}
+            },
+            roundStart() {
+                if (audioMuted || !this.ctx) return;
+                try {
+                    const t = this.ctx.currentTime;
+                    const notes = [440, 554.37, 659.25];
+                    notes.forEach((freq, idx) => {
+                        const osc = this.ctx.createOscillator();
+                        const g = this.ctx.createGain();
+                        osc.type = 'triangle';
+                        const start = t + idx * 0.075;
+                        osc.frequency.setValueAtTime(freq, start);
+                        g.gain.setValueAtTime(0.001, start);
+                        g.gain.linearRampToValueAtTime(0.08, start + 0.02);
+                        g.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+                        osc.connect(g); g.connect(this.ctx.destination);
+                        osc.start(start); osc.stop(start + 0.24);
+                    });
+                } catch (_) {}
+            }
+        };
+
+        // Online multiplayer manager (BroadcastChannel + optional WebSocket relay)
+        function OnlineManager() {
+            this.clientId = 'p_' + Math.random().toString(36).slice(2, 9);
+            this.roomCode = '';
+            this.status = 'غير متصل';
+            this.bc = null;
+            this.ws = null;
+            this.lastSyncAt = 0;
+        }
+        OnlineManager.prototype.setStatus = function (text, colorClass) {
+            this.status = text;
+            const lobbyEl = document.getElementById('lobby-net-status');
+            const badgeEl = document.getElementById('net-badge');
+            if (lobbyEl) { lobbyEl.textContent = text; lobbyEl.className = `font-black ${colorClass || 'text-amber-300'}`; }
+            if (badgeEl) { badgeEl.textContent = text; badgeEl.className = `hud-panel rounded-lg px-2 py-1.5 text-[11px] font-bold ${colorClass || 'text-sky-300'}`; }
+        };
+        OnlineManager.prototype.disconnect = function () {
+            if (this.bc) { try { this.bc.close(); } catch (_) {} this.bc = null; }
+            if (this.ws) { try { this.ws.close(); } catch (_) {} this.ws = null; }
+            for (const [, rp] of remotePlayers.entries()) { if (rp.group && sceneRef) sceneRef.remove(rp.group); }
+            remotePlayers.clear();
+            this.roomCode = '';
+            this.setStatus('غير متصل', 'text-slate-400');
+        };
+        OnlineManager.prototype.connectRoom = function (roomCode) {
+            this.disconnect();
+            this.roomCode = roomCode;
+            try {
+                if ('BroadcastChannel' in window) {
+                    this.bc = new BroadcastChannel('forsan_room_' + roomCode);
+                    this.bc.onmessage = (ev) => this.handleMessage(ev.data);
+                    this.setStatus('محلي (نفس المتصفح)', 'text-emerald-400');
+                }
+            } catch (_) {}
+            const wsUrl = (document.getElementById('ws-url-input').value || '').trim();
+            if (wsUrl && /^wss?:\/\//i.test(wsUrl)) {
+                try {
+                    this.ws = new WebSocket(wsUrl);
+                    this.ws.onopen = () => {
+                        this.setStatus('متصل (WebSocket)', 'text-emerald-400');
+                        this.send({ type: 'join', room: roomCode, name: getPlayerName(), skinId: selectedSkinId });
+                    };
+                    this.ws.onmessage = (ev) => {
+                        try { this.handleMessage(JSON.parse(ev.data)); } catch (_) {}
+                    };
+                    this.ws.onerror = () => { if (!this.bc) this.setStatus('تعذر الاتصال', 'text-rose-400'); };
+                } catch (_) {}
+            }
+            this.send({ type: 'hello', name: getPlayerName(), skinId: selectedSkinId, hp: health, kills: playerKills, deaths: playerDeaths });
+        };
+        OnlineManager.prototype.send = function (payload) {
+            if (gameMode !== 'online' || !this.roomCode) return;
+            const msg = Object.assign({ senderId: this.clientId, room: this.roomCode, ts: Date.now() }, payload);
+            if (this.bc) { try { this.bc.postMessage(msg); } catch (_) {} }
+            if (this.ws && this.ws.readyState === 1) { try { this.ws.send(JSON.stringify(msg)); } catch (_) {} }
+        };
+        OnlineManager.prototype.syncState = function (now, pos) {
+            if (gameMode !== 'online' || !this.roomCode) return;
+            if (now - this.lastSyncAt < 85) return;
+            this.lastSyncAt = now;
+            this.send({
+                type: 'state', name: getPlayerName(), skinId: selectedSkinId,
+                x: pos.x, z: pos.z, yaw: pos.yaw, hp: health, kills: playerKills, deaths: playerDeaths
+            });
+        };
+        OnlineManager.prototype.handleMessage = function (msg) {
+            if (!msg || !msg.senderId || msg.senderId === this.clientId) return;
+            if (msg.room && this.roomCode && msg.room !== this.roomCode) return;
+            let rp = remotePlayers.get(msg.senderId);
+            if (!rp) {
+                rp = {
+                    id: msg.senderId, name: msg.name || 'فارس', skinId: getSkinById(msg.skinId).id,
+                    hp: msg.hp ?? 100, kills: msg.kills ?? 0, deaths: msg.deaths ?? 0,
+                    targetPos: { x: msg.x || 0, z: msg.z || 0 }, targetYaw: msg.yaw || 0, lastSeen: performance.now(), group: null
+                };
+                if (typeof window.attachRemoteAvatar3D === 'function') window.attachRemoteAvatar3D(rp);
+                remotePlayers.set(msg.senderId, rp);
+            }
+            rp.lastSeen = performance.now();
+            if (msg.name) rp.name = String(msg.name).slice(0, 16);
+            if (msg.skinId && rp.skinId !== msg.skinId) {
+                rp.skinId = getSkinById(msg.skinId).id;
+                if (typeof window.applyRemoteSkin3D === 'function') window.applyRemoteSkin3D(rp);
+            }
+            if (typeof msg.x === 'number' && typeof msg.z === 'number') { rp.targetPos.x = msg.x; rp.targetPos.z = msg.z; }
+            if (typeof msg.yaw === 'number') rp.targetYaw = msg.yaw;
+            if (typeof msg.hp === 'number') rp.hp = msg.hp;
+            if (typeof msg.kills === 'number') rp.kills = msg.kills;
+            if (typeof msg.deaths === 'number') rp.deaths = msg.deaths;
+            if (typeof window.updateRemoteNameplate3D === 'function') window.updateRemoteNameplate3D(rp);
+
+            if (msg.type === 'hit' && msg.targetId === this.clientId) {
+                damagePlayerFn(msg.head ? 45 : 22);
+                if (health <= 0) {
+                    playerDeaths++;
+                    this.send({ type: 'kill', killerId: msg.senderId, victimId: this.clientId });
+                }
+            } else if (msg.type === 'kill' && msg.killerId === this.clientId) {
+                playerKills++; score += 200;
+                floatText('إصابة أونلاين +200', 'text-emerald-400');
+                updateHUD();
+            }
+        };
+
+        function setGameMode(mode) {
+            gameMode = mode;
+            const soloBtn = document.getElementById('mode-solo-btn');
+            const onlineBtn = document.getElementById('mode-online-btn');
+            const panel = document.getElementById('online-lobby-panel');
+            const netBadge = document.getElementById('net-badge');
+            const sbBtn = document.getElementById('btn-scoreboard');
+            if (mode === 'online') {
+                soloBtn.classList.remove('active'); onlineBtn.classList.add('active');
+                panel.classList.remove('hidden'); netBadge.style.display = 'inline-flex'; sbBtn.style.display = 'inline-flex';
+            } else {
+                onlineBtn.classList.remove('active'); soloBtn.classList.add('active');
+                panel.classList.add('hidden'); netBadge.style.display = 'none'; sbBtn.style.display = 'none';
+            }
+        }
+
+        const onlineNet = new OnlineManager();
+        window.onlineNet = onlineNet;
+
+        function renderScoreboard() {
+            const tbody = document.getElementById('scoreboard-body');
+            document.getElementById('sb-room-code').textContent = onlineNet.roomCode;
+            document.getElementById('sb-status').textContent = onlineNet.status;
+            const rows = [{ name: `${getPlayerName()} (أنت)`, kills: playerKills, deaths: playerDeaths, alive: health > 0 }];
+            for (const [, rp] of remotePlayers.entries()) {
+                rows.push({ name: rp.name || 'فارس', kills: rp.kills || 0, deaths: rp.deaths || 0, alive: (rp.hp || 0) > 0 });
+            }
+            rows.sort((a, b) => b.kills - a.kills);
+            tbody.innerHTML = rows.map(r => `
+                <tr>
+                    <td class="py-2 px-2.5 font-bold text-white">${r.name}</td>
+                    <td class="py-2 px-2 text-center text-emerald-400 font-black">${r.kills}</td>
+                    <td class="py-2 px-2 text-center text-rose-400 font-black">${r.deaths}</td>
+                    <td class="py-2 px-2 text-center ${r.alive ? 'text-sky-300' : 'text-slate-500'}">${r.alive ? 'حي' : 'سقط'}</td>
+                </tr>
+            `).join('');
+        }
+
+        // Instant non-blocking launch
+        window.launchGame = function (e) {
+            if (e) {
+                try { if (e.cancelable) e.preventDefault(); } catch (_) {}
+                try { e.stopPropagation(); } catch (_) {}
+            }
+            const now = Date.now();
+            if (now - launchGuard < 140) return;
+            launchGuard = now;
+
+            try {
+                const nameInp = document.getElementById('player-name-input');
+                const roomInp = document.getElementById('room-code-input');
+                const wsInp = document.getElementById('ws-url-input');
+                if (nameInp && nameInp.value.trim()) localStorage.setItem(STORAGE_NAME_KEY, nameInp.value.trim().slice(0, 16));
+                if (roomInp && roomInp.value.trim()) localStorage.setItem(STORAGE_ROOM_KEY, getRoomCode());
+                if (wsInp) localStorage.setItem(STORAGE_WS_KEY, wsInp.value.trim());
+            } catch (_) {}
+
+            hideStartScreen();
+            document.getElementById('pause-screen').style.display = 'none';
+            document.getElementById('gameover-screen').style.display = 'none';
+
+            if (engineReady && typeof engineStartHandler === 'function') {
+                try { engineStartHandler(); } catch (_) { activateFallbackBanner(); }
+            } else {
+                activateFallbackBanner();
+            }
+        };
+        window.startGame = window.launchGame;
+
+        const playBtnEl = document.getElementById('playBtn');
+        if (playBtnEl) {
+            const onPlay = function (ev) { window.launchGame(ev); };
+            playBtnEl.addEventListener('pointerdown', onPlay, { passive: false });
+            playBtnEl.addEventListener('touchend', onPlay, { passive: false });
+            playBtnEl.addEventListener('click', onPlay, { passive: false });
+        }
+
+        (function initLobbyInputs() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const urlRoom = params.get('room');
+                const urlMode = params.get('mode');
+                const nameInp = document.getElementById('player-name-input');
+                const roomInp = document.getElementById('room-code-input');
+                const wsInp = document.getElementById('ws-url-input');
+                const savedSkin = localStorage.getItem(STORAGE_SKIN_KEY);
+                if (savedSkin) selectedSkinId = getSkinById(savedSkin).id;
+                audioMuted = localStorage.getItem(STORAGE_MUTE_KEY) === '1';
+                if (nameInp) nameInp.value = localStorage.getItem(STORAGE_NAME_KEY) || 'فارس';
+                if (roomInp) roomInp.value = (urlRoom || localStorage.getItem(STORAGE_ROOM_KEY) || randomRoomCode()).toUpperCase();
+                if (wsInp) wsInp.value = localStorage.getItem(STORAGE_WS_KEY) || '';
+                if (urlMode === 'online' || urlRoom) setGameMode('online');
+                syncProfileUI();
+                if (localStorage.getItem(STORAGE_ONBOARDED_KEY) !== '1') openOnboarding(1, false);
+            } catch (_) {}
+        })();
+
+        document.getElementById('btn-edit-profile').addEventListener('click', () => openOnboarding(1, false));
+        document.getElementById('btn-pause-profile').addEventListener('click', () => {
+            document.getElementById('pause-screen').style.display = 'none';
+            openOnboarding(1, false);
+        });
+        document.getElementById('btn-onboarding-next').addEventListener('click', () => {
+            const inp = document.getElementById('onboarding-name-input');
+            const err = document.getElementById('onboarding-name-error');
+            const val = (inp && inp.value.trim()) || '';
+            if (!val) { if (err) err.classList.remove('hidden'); return; }
+            if (err) err.classList.add('hidden');
+            try { localStorage.setItem(STORAGE_NAME_KEY, val.slice(0, 16)); } catch (_) {}
+            const lobbyInp = document.getElementById('player-name-input');
+            if (lobbyInp) lobbyInp.value = val.slice(0, 16);
+            openOnboarding(2, onboardingAutoPlayAfterSave);
+        });
+        document.getElementById('btn-onboarding-back').addEventListener('click', () => openOnboarding(1, onboardingAutoPlayAfterSave));
+        document.getElementById('btn-onboarding-save').addEventListener('click', () => {
+            const inp = document.getElementById('onboarding-name-input');
+            const val = ((inp && inp.value.trim()) || getPlayerName()).slice(0, 16);
+            try {
+                localStorage.setItem(STORAGE_NAME_KEY, val);
+                localStorage.setItem(STORAGE_SKIN_KEY, selectedSkinId);
+                localStorage.setItem(STORAGE_ONBOARDED_KEY, '1');
+            } catch (_) {}
+            syncProfileUI();
+            closeOnboarding();
+            if (gameMode === 'online' && window.onlineNet) {
+                window.onlineNet.send({ type: 'hello', name: val, skinId: selectedSkinId, hp: health, kills: playerKills, deaths: playerDeaths });
+            }
+            if (onboardingAutoPlayAfterSave) { onboardingAutoPlayAfterSave = false; window.launchGame(); }
+        });
+
+        document.getElementById('mode-solo-btn').addEventListener('click', () => { setGameMode('solo'); onlineNet.disconnect(); });
+        document.getElementById('mode-online-btn').addEventListener('click', () => { setGameMode('online'); onlineNet.connectRoom(getRoomCode()); });
+        document.getElementById('btn-create-room').addEventListener('click', () => {
+            const code = randomRoomCode();
+            document.getElementById('room-code-input').value = code;
+            try { localStorage.setItem(STORAGE_ROOM_KEY, code); } catch (_) {}
+            setGameMode('online'); onlineNet.connectRoom(code);
+        });
+        document.getElementById('btn-join-room').addEventListener('click', () => {
+            const code = getRoomCode();
+            try { localStorage.setItem(STORAGE_ROOM_KEY, code); } catch (_) {}
+            setGameMode('online'); onlineNet.connectRoom(code);
+        });
+        document.getElementById('btn-copy-invite').addEventListener('click', () => {
+            const code = getRoomCode();
+            const url = `${window.location.origin}${window.location.pathname}?mode=online&room=${encodeURIComponent(code)}`;
+            let copied = false;
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = url; document.body.appendChild(ta); ta.select();
+                copied = document.execCommand('copy'); document.body.removeChild(ta);
+            } catch (_) {}
+            const fb = document.getElementById('invite-feedback');
+            fb.textContent = copied ? 'تم نسخ الرابط!' : code;
+            setTimeout(() => { fb.textContent = ''; }, 1800);
+        });
+
+        function syncAudioBtnUI() {
+            const btn = document.getElementById('btn-audio');
+            if (!btn) return;
+            btn.textContent = audioMuted ? '🔇' : '🔊';
+            btn.className = `hud-panel hover:bg-slate-700 text-[11px] font-bold px-2 py-1.5 rounded-lg cursor-pointer ${audioMuted ? 'text-slate-400' : 'text-emerald-300'}`;
+        }
+        syncAudioBtnUI();
+        document.getElementById('btn-audio').addEventListener('click', () => {
+            audioMuted = !audioMuted;
+            try { localStorage.setItem(STORAGE_MUTE_KEY, audioMuted ? '1' : '0'); } catch (_) {}
+            if (!audioMuted) sfx.init();
+            syncAudioBtnUI();
+        });
+
+        // Balanced desert-tactical 200x200 Three.js Engine
+        function initThreeEngine() {
+            if (engineReady) return;
+            if (typeof window.THREE === 'undefined') throw new Error('THREE is not defined');
+
+            const renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, powerPreference: 'high-performance' });
+            renderer.shadowMap.enabled = false;
+
+            applyRendererQualityFn = function () {
+                const maxDpr = gfxMode === 'balanced' ? 1.0 : 0.85;
+                const dpr = Math.min(window.devicePixelRatio || 1, maxDpr) * adaptiveScale;
+                renderer.setPixelRatio(Math.max(0.75, Math.min(1.0, dpr)));
+                renderer.setSize(window.innerWidth, window.innerHeight, false);
+            };
+            applyRendererQualityFn();
+
+            const scene = new THREE.Scene();
+            sceneRef = scene;
+            const SKY_HEX = 0x5c7c99;
+            scene.background = new THREE.Color(SKY_HEX);
+            scene.fog = new THREE.Fog(SKY_HEX, 52, 165);
+
+            const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 210);
+            camera.rotation.order = 'YXZ';
+
+            // Hemisphere + key directional + rim lights
+            scene.add(new THREE.HemisphereLight(0x9bc0e0, 0x6b563b, 0.92));
+            const sunLight = new THREE.DirectionalLight(0xffe7c2, 0.78);
+            sunLight.position.set(75, 105, 50);
+            scene.add(sunLight);
+            const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.28);
+            rimLight.position.set(-70, 42, -65);
+            scene.add(rimLight);
+
+            // Checkered desert-concrete ground grid with amber lanes
+            const gCanvas = document.createElement('canvas'); gCanvas.width = 256; gCanvas.height = 256;
+            const gCtx = gCanvas.getContext('2d');
+            gCtx.fillStyle = '#9c8666'; gCtx.fillRect(0, 0, 256, 256);
+            gCtx.fillStyle = '#8f795b';
+            gCtx.fillRect(0, 0, 128, 128);
+            gCtx.fillRect(128, 128, 128, 128);
+            gCtx.strokeStyle = 'rgba(30, 41, 59, 0.42)'; gCtx.lineWidth = 3;
+            gCtx.strokeRect(0, 0, 256, 256);
+            gCtx.strokeStyle = 'rgba(245, 158, 11, 0.35)'; gCtx.lineWidth = 2;
+            gCtx.beginPath(); gCtx.moveTo(128, 0); gCtx.lineTo(128, 256); gCtx.moveTo(0, 128); gCtx.lineTo(256, 128); gCtx.stroke();
+            const groundTex = new THREE.CanvasTexture(gCanvas);
+            groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping;
+            groundTex.repeat.set(30, 30);
+
+            const ARENA_SIZE = 200;
+            const HALF_ARENA = ARENA_SIZE / 2;
+            const colliders = [];
+
+            const groundMesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(ARENA_SIZE, ARENA_SIZE),
+                new THREE.MeshLambertMaterial({ map: groundTex })
+            );
+            groundMesh.rotation.x = -Math.PI / 2;
+            scene.add(groundMesh);
+
+            const laneMat = new THREE.MeshBasicMaterial({ color: 0xd97706 });
+            const nStripe = new THREE.Mesh(new THREE.BoxGeometry(ARENA_SIZE, 0.14, 1.5), laneMat); nStripe.position.set(0, 0.07, -HALF_ARENA + 2.5); scene.add(nStripe);
+            const sStripe = new THREE.Mesh(new THREE.BoxGeometry(ARENA_SIZE, 0.14, 1.5), laneMat); sStripe.position.set(0, 0.07, HALF_ARENA - 2.5); scene.add(sStripe);
+            const wStripe = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, ARENA_SIZE), laneMat); wStripe.position.set(-HALF_ARENA + 2.5, 0.07, 0); scene.add(wStripe);
+            const eStripe = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, ARENA_SIZE), laneMat); eStripe.position.set(HALF_ARENA - 2.5, 0.07, 0); scene.add(eStripe);
+
+            const wallMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+            const coverMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+            const crateMat = new THREE.MeshLambertMaterial({ color: 0xb45309 });
+            const beaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+            function addBoxCollider(x, z, w, d, h, mat) {
+                const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || coverMat);
+                mesh.position.set(x, h / 2, z);
+                scene.add(mesh);
+                colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+                return mesh;
+            }
+
+            addBoxCollider(0, -HALF_ARENA, ARENA_SIZE + 2, 2.4, 9, wallMat);
+            addBoxCollider(0, HALF_ARENA, ARENA_SIZE + 2, 2.4, 9, wallMat);
+            addBoxCollider(-HALF_ARENA, 0, 2.4, ARENA_SIZE + 2, 9, wallMat);
+            addBoxCollider(HALF_ARENA, 0, 2.4, ARENA_SIZE + 2, 9, wallMat);
+
+            addBoxCollider(0, 0, 12, 12, 6.5, wallMat);
+            const centerBeacon = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.5, 2.5), beaconMat);
+            centerBeacon.position.set(0, 9.4, 0);
+            scene.add(centerBeacon);
+
+            const towerCoords = [[-68, -68], [68, -68], [-68, 68], [68, 68]];
+            for (const [tx, tz] of towerCoords) {
+                addBoxCollider(tx, tz, 9, 9, 13, wallMat);
+                const cap = new THREE.Mesh(new THREE.BoxGeometry(11.5, 1.4, 11.5), crateMat);
+                cap.position.set(tx, 13.7, tz);
+                scene.add(cap);
+            }
+
+            const coverLayout = [
+                [-22, -18, 9, 3, 2.2, crateMat], [22, -18, 9, 3, 2.2, crateMat],
+                [-22, 18, 9, 3, 2.2, crateMat], [22, 18, 9, 3, 2.2, crateMat],
+                [-46, 0, 6, 16, 4.4, coverMat], [46, 0, 6, 16, 4.4, coverMat],
+                [0, -46, 16, 6, 4.4, coverMat], [0, 46, 16, 6, 4.4, coverMat],
+                [-36, -38, 8, 8, 5.8, coverMat], [36, -38, 8, 8, 5.8, coverMat],
+                [-36, 38, 8, 8, 5.8, coverMat], [36, 38, 8, 8, 5.8, coverMat],
+                [-72, -16, 7, 14, 4.6, crateMat], [72, 16, 7, 14, 4.6, crateMat],
+                [-16, -74, 14, 7, 4.6, coverMat], [16, 74, 14, 7, 4.6, coverMat],
+                [-54, -54, 10, 5, 3.2, crateMat], [54, 54, 10, 5, 3.2, crateMat]
+            ];
+            for (const [x, z, w, d, h, mat] of coverLayout) addBoxCollider(x, z, w, d, h, mat);
+
+            // Articulated first-person rifle viewmodel
+            const gunGroup = new THREE.Group();
+            const gunBodyMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+            const gunRailMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+            const gunAccentMat = new THREE.MeshLambertMaterial({ color: 0xd97706 });
+
+            const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.115, 0.56), gunBodyMat);
+            gunGroup.add(receiver);
+            const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.036, 0.26), gunRailMat);
+            barrel.position.set(0, 0.015, -0.4); gunGroup.add(barrel);
+            const optic = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.045, 0.14), gunRailMat);
+            optic.position.set(0, 0.075, -0.02); gunGroup.add(optic);
+            const mag = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.21, 0.085), gunAccentMat);
+            mag.position.set(0, -0.14, -0.07); mag.rotation.x = 0.14; gunGroup.add(mag);
+            const stock = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.11, 0.2), gunBodyMat);
+            stock.position.set(0, -0.02, 0.34); gunGroup.add(stock);
+
+            const muzzleFlash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.26), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+            muzzleFlash.position.set(0, 0.015, -0.58); muzzleFlash.visible = false; gunGroup.add(muzzleFlash);
+
+            const GUN_HIP_POS = new THREE.Vector3(0.28, -0.25, -0.44);
+            const GUN_ADS_POS = new THREE.Vector3(0.0, -0.155, -0.34);
+            gunGroup.position.copy(GUN_HIP_POS);
+            camera.add(gunGroup);
+            scene.add(camera);
+
+            // Articulated enemy bot geometries & shared materials
+            const enBodyGeo = new THREE.BoxGeometry(0.74, 1.02, 0.4);
+            const enRigGeo = new THREE.BoxGeometry(0.78, 0.42, 0.45);
+            const enHeadGeo = new THREE.BoxGeometry(0.38, 0.38, 0.38);
+            const enHelmetGeo = new THREE.BoxGeometry(0.44, 0.22, 0.44);
+            const enVisorGeo = new THREE.BoxGeometry(0.32, 0.1, 0.06);
+            const enLimbGeo = new THREE.BoxGeometry(0.2, 0.74, 0.2);
+            const enGunGeo = new THREE.BoxGeometry(0.09, 0.1, 0.62);
+
+            const enVestMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+            const enRigMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+            const enSkinMat = new THREE.MeshLambertMaterial({ color: 0xd4a373 });
+            const enHelmetMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+            const enLimbMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+            const enGunMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+
+            function drawNameplateCanvas(canvas, tex, name, hp) {
+                const ctx = canvas.getContext('2d');
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                const hpRatio = Math.max(0, Math.min(1, hp / 100));
+                ctx.fillStyle = 'rgba(51, 65, 85, 0.95)';
+                ctx.fillRect(16, 36, canvas.width - 32, 8);
+                ctx.fillStyle = hpRatio > 0.5 ? '#34d399' : hpRatio > 0.25 ? '#fbbf24' : '#f43f5e';
+                ctx.fillRect(16, 36, (canvas.width - 32) * hpRatio, 8);
+                ctx.fillStyle = '#fef08a';
+                ctx.font = 'bold 21px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(`${(name || 'فارس').slice(0, 14)} • ${Math.max(0, Math.round(hp))}%`, canvas.width / 2, 19);
+                tex.needsUpdate = true;
+            }
+
+            window.applyRemoteSkin3D = function (rp) {
+                if (!rp) return;
+                const skin = getSkinById(rp.skinId);
+                if (rp.bodyMat) rp.bodyMat.color.setHex(skin.armor);
+                if (rp.helmetMat) rp.helmetMat.color.setHex(skin.helmet);
+                if (rp.visorMat) rp.visorMat.color.setHex(skin.visor);
+            };
+            window.updateRemoteNameplate3D = function (rp) {
+                if (rp && rp.tagCanvas && rp.tagTex) drawNameplateCanvas(rp.tagCanvas, rp.tagTex, rp.name, rp.hp);
+            };
+            window.attachRemoteAvatar3D = function (rp) {
+                const skin = getSkinById(rp.skinId);
+                const g = new THREE.Group();
+                const bodyMat = new THREE.MeshLambertMaterial({ color: skin.armor });
+                const helmetMat = new THREE.MeshLambertMaterial({ color: skin.helmet });
+                const visorMat = new THREE.MeshBasicMaterial({ color: skin.visor });
+
+                const body = new THREE.Mesh(enBodyGeo, bodyMat); body.position.y = 1.15; g.add(body);
+                const head = new THREE.Mesh(enHeadGeo, enSkinMat); head.position.y = 1.84; g.add(head);
+                const helmet = new THREE.Mesh(enHelmetGeo, helmetMat); helmet.position.set(0, 2.02, 0); g.add(helmet);
+                const visor = new THREE.Mesh(enVisorGeo, visorMat); visor.position.set(0, 1.86, 0.2); g.add(visor);
+                const gun = new THREE.Mesh(enGunGeo, enGunMat); gun.position.set(0.38, 1.28, 0.34); g.add(gun);
+
+                const tagCanvas = document.createElement('canvas'); tagCanvas.width = 256; tagCanvas.height = 52;
+                const tagTex = new THREE.CanvasTexture(tagCanvas); tagTex.minFilter = THREE.LinearFilter;
+                drawNameplateCanvas(tagCanvas, tagTex, rp.name, rp.hp);
+                const tagMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.4), new THREE.MeshBasicMaterial({ map: tagTex, transparent: true }));
+                tagMesh.position.set(0, 2.56, 0); g.add(tagMesh);
+
+                scene.add(g);
+                body.userData = { remoteId: rp.id, head: false };
+                head.userData = { remoteId: rp.id, head: true };
+                rp.group = g; rp.body = body; rp.head = head; rp.helmet = helmet; rp.visor = visor;
+                rp.bodyMat = bodyMat; rp.helmetMat = helmetMat; rp.visorMat = visorMat;
+                rp.tagCanvas = tagCanvas; rp.tagTex = tagTex; rp.tagMesh = tagMesh;
+            };
+
+            // Pooled bullet tracers
+            const TRACER_POOL_SIZE = 10;
+            const tracerPool = [];
+            const tracerGeo = new THREE.BoxGeometry(0.04, 0.04, 1.8);
+            const tracerMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+            for (let i = 0; i < TRACER_POOL_SIZE; i++) {
+                const m = new THREE.Mesh(tracerGeo, tracerMat); m.visible = false; scene.add(m);
+                tracerPool.push({ mesh: m, life: 0, vel: new THREE.Vector3() });
+            }
+            const _tmpDir = new THREE.Vector3();
+            const _tmpLook = new THREE.Vector3();
+
+            spawnTracerFn = function () {
+                const slot = tracerPool.find(t => t.life <= 0) || tracerPool[0];
+                _tmpDir.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+                slot.mesh.position.copy(camera.position).addScaledVector(_tmpDir, 1.3);
+                _tmpLook.copy(slot.mesh.position).add(_tmpDir);
+                slot.mesh.lookAt(_tmpLook);
+                slot.vel.copy(_tmpDir).multiplyScalar(170);
+                slot.life = 0.12; slot.mesh.visible = true;
+            };
+
+            const enemies = [];
+            const _posVec = new THREE.Vector3();
+
+            function resolveCircleColliders(pos, radius) {
+                const limit = HALF_ARENA - 2.6;
+                if (pos.x < -limit) pos.x = -limit;
+                if (pos.x > limit) pos.x = limit;
+                if (pos.z < -limit) pos.z = -limit;
+                if (pos.z > limit) pos.z = limit;
+                for (let i = 0; i < colliders.length; i++) {
+                    const c = colliders[i];
+                    const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
+                    const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+                    const dx = pos.x - cx, dz = pos.z - cz;
+                    const d2 = dx * dx + dz * dz;
+                    if (d2 < radius * radius) {
+                        const d = Math.sqrt(d2) || 0.001;
+                        const ov = radius - d;
+                        pos.x += (dx / d) * ov; pos.z += (dz / d) * ov;
+                    }
+                }
+            }
+
+            function drawBotHpBar(en) {
+                const ctx = en.hpCanvas.getContext('2d');
+                ctx.clearRect(0, 0, 128, 18);
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+                ctx.fillRect(0, 0, 128, 18);
+                const ratio = Math.max(0, Math.min(1, en.hp / en.maxHp));
+                ctx.fillStyle = ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
+                ctx.fillRect(2, 2, 124 * ratio, 14);
+                en.hpTex.needsUpdate = true;
+            }
+
+            function buildBotMesh(en) {
+                const g = en.group;
+                while (g.children.length > 0) g.remove(g.children[0]);
+                const visorMat = new THREE.MeshBasicMaterial({ color: 0x0284c7 });
+                const body = new THREE.Mesh(enBodyGeo, enVestMat); body.position.y = 1.15; g.add(body);
+                const rig = new THREE.Mesh(enRigGeo, enRigMat); rig.position.y = 1.32; g.add(rig);
+                const head = new THREE.Mesh(enHeadGeo, enSkinMat); head.position.y = 1.84; g.add(head);
+                const helmet = new THREE.Mesh(enHelmetGeo, enHelmetMat); helmet.position.set(0, 2.02, 0); g.add(helmet);
+                const visor = new THREE.Mesh(enVisorGeo, visorMat); visor.position.set(0, 1.86, 0.2); g.add(visor);
+                const gun = new THREE.Mesh(enGunGeo, enGunMat); gun.position.set(0.38, 1.28, 0.34); g.add(gun);
+
+                let leftLeg = null, rightLeg = null;
+                if (gfxMode === 'balanced') {
+                    leftLeg = new THREE.Mesh(enLimbGeo, enLimbMat); leftLeg.position.set(-0.2, 0.36, 0); g.add(leftLeg);
+                    rightLeg = new THREE.Mesh(enLimbGeo, enLimbMat); rightLeg.position.set(0.2, 0.36, 0); g.add(rightLeg);
+                }
+
+                const hpCanvas = document.createElement('canvas'); hpCanvas.width = 128; hpCanvas.height = 18;
+                const hpTex = new THREE.CanvasTexture(hpCanvas); hpTex.minFilter = THREE.LinearFilter;
+                const hpBarMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.16), new THREE.MeshBasicMaterial({ map: hpTex, transparent: true }));
+                hpBarMesh.position.set(0, 2.42, 0);
+                g.add(hpBarMesh);
+
+                body.userData = { en, head: false };
+                rig.userData = { en, head: false };
+                head.userData = { en, head: true };
+                en.body = body; en.head = head; en.visorMat = visorMat;
+                en.leftLeg = leftLeg; en.rightLeg = rightLeg;
+                en.hpCanvas = hpCanvas; en.hpTex = hpTex; en.hpBarMesh = hpBarMesh;
+                drawBotHpBar(en);
+            }
+
+            rebuildBotVisualsFn = function () {
+                for (let i = 0; i < enemies.length; i++) if (enemies[i].alive) buildBotMesh(enemies[i]);
+            };
+
+            function createEnemyBot(x, z, hp) {
+                const g = new THREE.Group();
+                g.position.set(x, 0, z);
+                scene.add(g);
+                const en = {
+                    group: g, body: null, head: null, visorMat: null, leftLeg: null, rightLeg: null,
+                    hpCanvas: null, hpTex: null, hpBarMesh: null,
+                    hp, maxHp: hp, alive: true,
+                    fireTimer: 1.0 + Math.random() * 1.4,
+                    strafeDir: Math.random() > 0.5 ? 1 : -1,
+                    strafeTimer: 1.2 + Math.random() * 2.0,
+                    hitFlash: 0, walkPhase: Math.random() * 6
+                };
+                buildBotMesh(en);
+                enemies.push(en);
+            }
+
+            function spawnWave() {
+                const count = Math.min(10, 4 + wave * 2);
+                const hp = 80 + (wave - 1) * 20;
+                for (let i = 0; i < count; i++) {
+                    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+                    const dist = 28 + Math.random() * 44;
+                    const tmp = new THREE.Vector3(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
+                    resolveCircleColliders(tmp, 0.9);
+                    createEnemyBot(tmp.x, tmp.z, hp);
+                }
+            }
+
+            damagePlayerFn = function (dmg) {
+                if (gameState !== 'playing') return;
+                health = Math.max(0, health - dmg);
+                dmgVig.style.opacity = '1';
+                clearTimeout(damagePlayerFn._t);
+                damagePlayerFn._t = setTimeout(() => { dmgVig.style.opacity = '0'; }, 160);
+                updateHUD();
+                if (health <= 0) {
+                    gameState = 'gameover';
+                    setScopeState(false, 0);
+                    try { if (document.pointerLockElement) document.exitPointerLock(); } catch (_) {}
+                    document.getElementById('final-score').textContent = String(score);
+                    document.getElementById('final-wave').textContent = String(wave);
+                    document.getElementById('gameover-screen').style.display = 'flex';
+                }
+            };
+
+            function killEnemy(en, isHead) {
+                en.alive = false;
+                en.group.rotation.x = -Math.PI / 2; en.group.position.y = 0.2;
+                setTimeout(() => scene.remove(en.group), 700);
+                const pts = isHead ? 150 : 100;
+                score += pts; playerKills++; ammoReserve = Math.min(180, ammoReserve + 10);
+                floatText(isHead ? `رأس +${pts}` : `+${pts}`, isHead ? 'text-rose-400' : 'text-amber-300');
+                updateHUD();
+                if (!enemies.some(e => e.alive)) {
+                    wave++; health = Math.min(100, health + 20);
+                    setTimeout(() => { if (gameState === 'playing') spawnWave(); }, 1000);
+                }
+            }
+
+            const raycaster = new THREE.Raycaster();
+            const centerNDC = new THREE.Vector2(0, 0);
+
+            fireWeaponFn = function () {
+                if (isReloading || fireCooldown > 0) return;
+                if (ammoMag <= 0) { sfx.empty(); fireCooldown = 0.25; startReloadFn(); return; }
+                ammoMag--; fireCooldown = FIRE_RATE; muzzleTimer = 0.035;
+                recoilKick = isADS ? 0.035 : 0.065;
+                playerPitch = Math.min(1.4, playerPitch + (isADS ? 0.008 : 0.014));
+                muzzleFlash.visible = true;
+                sfx.gunshot(isADS); spawnTracerFn();
+                if (gameMode === 'online') onlineNet.send({ type: 'shot', name: getPlayerName(), skinId: selectedSkinId });
+                updateHUD();
+
+                raycaster.setFromCamera(centerNDC, camera);
+                const targets = [];
+                for (let i = 0; i < enemies.length; i++) if (enemies[i].alive && enemies[i].body) targets.push(enemies[i].body, enemies[i].head);
+                if (gameMode === 'online') {
+                    for (const [, rp] of remotePlayers.entries()) if (rp.head && rp.body) targets.push(rp.head, rp.body);
+                }
+                const hits = raycaster.intersectObjects(targets, false);
+                if (hits.length > 0) {
+                    const hit = hits[0];
+                    const remoteId = hit.object.userData && hit.object.userData.remoteId;
+                    if (remoteId && gameMode === 'online') {
+                        const isHead = hit.object.userData.head;
+                        hitEl.style.opacity = '1';
+                        setTimeout(() => { hitEl.style.opacity = '0'; }, 80);
+                        sfx.hit(isHead);
+                        onlineNet.send({ type: 'hit', targetId: remoteId, head: isHead });
+                        return;
+                    }
+                    const en = hit.object.userData.en;
+                    if (en && en.alive) {
+                        const isHead = hit.object.userData.head;
+                        en.hp -= isHead ? 55 : 28; en.hitFlash = 0.08;
+                        drawBotHpBar(en);
+                        hitEl.style.opacity = '1';
+                        setTimeout(() => { hitEl.style.opacity = '0'; }, 80);
+                        sfx.hit(isHead);
+                        if (en.hp <= 0) killEnemy(en, isHead);
+                    }
+                }
+            };
+
+            const _forward = new THREE.Vector3();
+            const _toTarget = new THREE.Vector3();
+            function updateAimAssist(dt) {
+                let bestAngle = isADS ? 0.22 : 0.13, hasTarget = false, bestX = 0, bestZ = 0, bestDist = 0;
+                _forward.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+                for (let i = 0; i < enemies.length; i++) {
+                    const en = enemies[i];
+                    if (!en.alive) continue;
+                    _toTarget.set(en.group.position.x - camera.position.x, 1.55 - camera.position.y, en.group.position.z - camera.position.z);
+                    const dist = _toTarget.length();
+                    if (dist < 2 || dist > (isADS ? 135 : 80)) continue;
+                    _toTarget.divideScalar(dist);
+                    const angle = _forward.angleTo(_toTarget);
+                    if (angle < bestAngle) {
+                        bestAngle = angle; hasTarget = true;
+                        bestX = _toTarget.x; bestZ = _toTarget.z; bestDist = dist;
+                    }
+                }
+                if (scopeTelemetry && isADS) {
+                    const zoomLabel = scopeZoomLevel === 2 ? '4X ZOOM' : '2X ZOOM';
+                    scopeTelemetry.textContent = hasTarget ? `${zoomLabel} • ${Math.round(bestDist)}m • LOCK` : `${zoomLabel} • SCAN`;
+                }
+                if (hasTarget) {
+                    crosshairEl.classList.add('locked');
+                    lockBadge.textContent = isADS ? 'تثبيت: سكوب مقفل' : 'تثبيت: مقفل';
+                    lockBadge.className = 'hud-panel rounded-xl px-2 py-1.5 text-[11px] font-bold text-rose-400';
+                    if (isFiring || isADS) {
+                        const targetYaw = Math.atan2(-bestX, -bestZ);
+                        let diff = targetYaw - playerYaw;
+                        while (diff > Math.PI) diff -= Math.PI * 2;
+                        while (diff < -Math.PI) diff += Math.PI * 2;
+                        const lockSpeed = isADS ? 10.5 : 6.5;
+                        playerYaw += diff * Math.min(1, dt * lockSpeed);
+                    }
+                } else {
+                    crosshairEl.classList.remove('locked');
+                    lockBadge.textContent = 'تثبيت: جاهز';
+                    lockBadge.className = 'hud-panel rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-300';
+                }
+            }
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                applyRendererQualityFn();
+            });
+
+            let aiTickAccum = 0;
+            let nameplateTickAccum = 0;
+            const FRAME_BUDGET_MS = 1000 / 60;
+            let lastFrameTime = performance.now();
+            let accumulator = 0, fpsFrames = 0, fpsLast = performance.now(), lowFpsStreak = 0;
+
+            engineStartHandler = function () {
+                sfx.init(); sfx.roundStart();
+                for (let i = 0; i < enemies.length; i++) scene.remove(enemies[i].group);
+                enemies.length = 0;
+                health = 100; ammoMag = MAG_SIZE; ammoReserve = 90;
+                score = 0; wave = 1; playerKills = 0; playerDeaths = 0;
+                isReloading = false; reloadTimer = 0; fireCooldown = 0; isFiring = false;
+                setScopeState(false, 0);
+                playerPosX = 0; playerPosY = 1.72; playerPosZ = 28; playerVelY = 0; playerYaw = 0; playerPitch = 0; playerOnGround = true;
+                reloadStatus.textContent = 'الذخيرة'; reloadStatus.classList.remove('text-rose-400');
+                gameState = 'playing'; lastFrameTime = performance.now();
+                hideStartScreen(); syncTouchVisibility(); updateHUD();
+                if (gameMode === 'online') onlineNet.connectRoom(getRoomCode()); else onlineNet.disconnect();
+                spawnWave();
+                if (!showTouch && !isMobile) {
+                    try {
+                        const pr = canvasEl.requestPointerLock && canvasEl.requestPointerLock();
+                        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+                    } catch (_) {}
+                }
+            };
+            engineReady = true;
+
+            function stepSimulation(dt, now) {
+                centerBeacon.rotation.y += dt * 1.2;
+
+                let moveF = 0, moveR = 0;
+                if (keys['KeyW'] || keys['ArrowUp']) moveF += 1;
+                if (keys['KeyS'] || keys['ArrowDown']) moveF -= 1;
+                if (keys['KeyD'] || keys['ArrowRight']) moveR += 1;
+                if (keys['KeyA'] || keys['ArrowLeft']) moveR -= 1;
+                if (Math.abs(joyY) > 0.08) moveF -= joyY;
+                if (Math.abs(joyX) > 0.08) moveR += joyX;
+                const mag = Math.hypot(moveF, moveR);
+                if (mag > 1) { moveF /= mag; moveR /= mag; }
+
+                const speed = isADS ? 5.8 : 9.8;
+                const sinY = Math.sin(playerYaw), cosY = Math.cos(playerYaw);
+                playerPosX += (-sinY * moveF + cosY * moveR) * speed * dt;
+                playerPosZ += (-cosY * moveF - sinY * moveR) * speed * dt;
+                playerVelY -= 21 * dt; playerPosY += playerVelY * dt;
+                if (playerPosY <= 1.72) { playerPosY = 1.72; playerVelY = 0; playerOnGround = true; }
+                _posVec.set(playerPosX, playerPosY, playerPosZ);
+                resolveCircleColliders(_posVec, 0.55);
+                playerPosX = _posVec.x; playerPosZ = _posVec.z;
+
+                bobTime += (mag > 0.15 && playerOnGround) ? dt * 11 : dt * 2.2;
+                updateAimAssist(dt);
+                const targetFov = !isADS ? 75 : (scopeZoomLevel === 2 ? 22 : 36);
+                camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 15);
+                camera.updateProjectionMatrix();
+                const isScopedZoom = isADS && camera.fov < 48;
+                scopeVig.style.opacity = isADS ? '1' : '0';
+                if (scopeOverlay) scopeOverlay.classList.toggle('active', isScopedZoom);
+                gunGroup.visible = !isScopedZoom;
+                crosshairEl.style.opacity = isScopedZoom ? '0' : '1';
+                crosshairEl.classList.toggle('ads', isADS);
+
+                camera.position.set(playerPosX, playerPosY + Math.sin(bobTime) * (isADS ? 0.008 : 0.03), playerPosZ);
+                camera.rotation.y = playerYaw; camera.rotation.x = playerPitch;
+
+                if (isReloading) {
+                    reloadTimer -= dt; gunGroup.rotation.x = -0.55; gunGroup.position.y = -0.36;
+                    if (reloadTimer <= 0) {
+                        const need = MAG_SIZE - ammoMag, take = Math.min(need, ammoReserve);
+                        ammoMag += take; ammoReserve -= take; isReloading = false;
+                        reloadStatus.textContent = 'الذخيرة'; reloadStatus.classList.remove('text-rose-400');
+                        gunGroup.rotation.x = 0; updateHUD();
+                    }
+                } else {
+                    gunGroup.position.lerp(isADS ? GUN_ADS_POS : GUN_HIP_POS, Math.min(1, dt * 16));
+                    recoilKick = Math.max(0, recoilKick - dt * 0.45);
+                    gunGroup.position.z += recoilKick;
+                    gunGroup.rotation.x = recoilKick * 2.8;
+                }
+
+                if (muzzleTimer > 0) { muzzleTimer -= dt; if (muzzleTimer <= 0) muzzleFlash.visible = false; }
+                if (fireCooldown > 0) fireCooldown -= dt;
+                if (isFiring) fireWeaponFn();
+                onlineNet.syncState(now, { x: playerPosX, z: playerPosZ, yaw: playerYaw });
+
+                aiTickAccum += dt;
+                const runAi = aiTickAccum >= 0.066;
+                if (runAi) aiTickAccum = 0;
+
+                for (let i = 0; i < enemies.length; i++) {
+                    const en = enemies[i];
+                    if (!en.alive) continue;
+                    const dx = playerPosX - en.group.position.x, dz = playerPosZ - en.group.position.z;
+                    const dist = Math.hypot(dx, dz) || 0.001;
+                    const dirX = dx / dist, dirZ = dz / dist;
+                    if (runAi) {
+                        en.strafeTimer -= 0.066;
+                        if (en.strafeTimer <= 0) { en.strafeDir *= -1; en.strafeTimer = 1.2 + Math.random() * 2.2; }
+                        en.fireTimer -= 0.066;
+                        if (en.fireTimer <= 0 && dist < 52) {
+                            en.fireTimer = Math.max(0.8, 1.9 - wave * 0.08) + Math.random() * 0.6;
+                            if (Math.random() < 0.5) damagePlayerFn(7 + Math.min(8, wave));
+                        }
+                    }
+                    const moveSpeed = dist > 18 ? 4.4 : 1.9;
+                    en.group.position.x += (dirX * moveSpeed - dirZ * en.strafeDir * 2.1) * dt;
+                    en.group.position.z += (dirZ * moveSpeed + dirX * en.strafeDir * 2.1) * dt;
+                    resolveCircleColliders(en.group.position, 0.6);
+                    en.group.rotation.y = Math.atan2(dx, dz);
+                    if (en.leftLeg && en.rightLeg) {
+                        en.walkPhase += dt * 8;
+                        en.leftLeg.rotation.x = Math.sin(en.walkPhase) * 0.5;
+                        en.rightLeg.rotation.x = -Math.sin(en.walkPhase) * 0.5;
+                    }
+                    if (en.hitFlash > 0) { en.hitFlash -= dt; en.visorMat.color.setHex(0xffffff); }
+                    else en.visorMat.color.setHex(dist < 38 ? 0xff3b30 : 0x0284c7);
+                }
+
+                nameplateTickAccum += dt;
+                const faceTags = nameplateTickAccum >= 0.066;
+                if (faceTags) nameplateTickAccum = 0;
+
+                if (faceTags) {
+                    for (let i = 0; i < enemies.length; i++) {
+                        if (enemies[i].alive && enemies[i].hpBarMesh) enemies[i].hpBarMesh.lookAt(camera.position);
+                    }
+                }
+
+                for (const [id, rp] of remotePlayers.entries()) {
+                    if (now - rp.lastSeen > 12000) { if (rp.group) scene.remove(rp.group); remotePlayers.delete(id); continue; }
+                    if (rp.group) {
+                        rp.group.position.x += (rp.targetPos.x - rp.group.position.x) * Math.min(1, dt * 14);
+                        rp.group.position.z += (rp.targetPos.z - rp.group.position.z) * Math.min(1, dt * 14);
+                        rp.group.rotation.y = rp.targetYaw;
+                        if (faceTags && rp.tagMesh) rp.tagMesh.lookAt(camera.position);
+                    }
+                }
+
+                for (let i = 0; i < TRACER_POOL_SIZE; i++) {
+                    const t = tracerPool[i];
+                    if (t.life > 0) { t.life -= dt; t.mesh.position.addScaledVector(t.vel, dt); if (t.life <= 0) t.mesh.visible = false; }
+                }
+            }
+
+            function animate(now) {
+                requestAnimationFrame(animate);
+                const rawDelta = now - lastFrameTime;
+                const refreshRate = window.__displayHz || 60;
+                if (lock60FPS && refreshRate > 65 && rawDelta < FRAME_BUDGET_MS * 0.85) return;
+                lastFrameTime = now;
+                const clampedDt = Math.min(0.05, rawDelta / 1000);
+
+                fpsFrames++;
+                if (now - fpsLast >= 500) {
+                    const fps = Math.round((fpsFrames * 1000) / (now - fpsLast));
+                    const fpsEl = document.getElementById('fps-counter');
+                    fpsEl.textContent = `${fps} FPS`;
+                    fpsEl.className = `hud-panel rounded-lg px-2.5 py-1.5 text-xs font-black ${fps >= 55 ? 'text-emerald-400' : fps >= 45 ? 'text-amber-400' : 'text-rose-400'}`;
+                    if (fps > 65 && (!window.__displayHz || fps > window.__displayHz)) window.__displayHz = fps;
+                    if (fps < 50) {
+                        lowFpsStreak++;
+                        if (lowFpsStreak >= 3 && adaptiveScale > 0.85) {
+                            adaptiveScale = Math.max(0.85, adaptiveScale - 0.08);
+                            gfxMode = 'low';
+                            document.getElementById('btn-gfx').textContent = '⚡ خفيف';
+                            applyRendererQualityFn();
+                            lowFpsStreak = 0;
+                        }
+                    } else lowFpsStreak = 0;
+                    fpsFrames = 0; fpsLast = now;
+                }
+
+                if (gameState === 'playing') {
+                    if (lock60FPS) {
+                        accumulator += clampedDt;
+                        let subSteps = 0;
+                        while (accumulator >= 1 / 60 && subSteps < 3) { stepSimulation(1 / 60, now); accumulator -= 1 / 60; subSteps++; }
+                    } else stepSimulation(clampedDt, now);
+                }
+                renderer.render(scene, camera);
+            }
+            requestAnimationFrame(animate);
+        }
+
+        try {
+            initThreeEngine();
+        } catch (_) {
+            engineStartHandler = function () {
+                sfx.init(); sfx.roundStart();
+                health = 100; ammoMag = MAG_SIZE; ammoReserve = 90; score = 0; wave = 1;
+                gameState = 'playing';
+                hideStartScreen(); syncTouchVisibility(); updateHUD(); activateFallbackBanner();
+                if (gameMode === 'online') onlineNet.connectRoom(getRoomCode()); else onlineNet.disconnect();
+            };
+            engineReady = true;
+            reportInitNotice('ملاحظة: تعذر تحميل Three.js أو WebGL، لكن زر «العب الآن» سيعمل فوراً في وضع المعاينة الآمن.');
+        }
+
+        document.getElementById('btn-retry-3d').addEventListener('click', () => {
+            try {
+                initThreeEngine();
+                document.getElementById('fallback-banner').classList.add('hidden');
+                if (gameState === 'playing' && typeof engineStartHandler === 'function') engineStartHandler();
+            } catch (_) { reportInitNotice('تعذر إعادة تشغيل WebGL في هذا المتصفح.'); }
+        });
+
+        // Input & HUD bindings
+        window.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            if (e.code === 'KeyR' && gameState === 'playing') startReloadFn();
+            if ((e.code === 'KeyQ' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') && gameState === 'playing') {
+                setScopeState(true, e.code === 'KeyQ' ? 2 : 1);
+            }
+            if (e.code === 'Space' && gameState === 'playing' && playerOnGround) { playerVelY = 7.8; playerOnGround = false; }
+            if ((e.code === 'Escape' || e.code === 'KeyP') && (gameState === 'playing' || gameState === 'paused')) togglePause();
+            if (e.code === 'Tab' && gameMode === 'online') {
+                e.preventDefault();
+                const sb = document.getElementById('scoreboard-modal');
+                if (sb.style.display === 'flex') sb.style.display = 'none';
+                else { renderScoreboard(); sb.style.display = 'flex'; }
+            }
+        });
+        window.addEventListener('keyup', e => {
+            keys[e.code] = false;
+            if ((e.code === 'KeyQ' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !keys['KeyQ'] && !keys['ShiftLeft'] && !keys['ShiftRight']) {
+                setScopeState(false, 0);
+            }
+        });
+
+        window.addEventListener('mousemove', e => {
+            if (gameState !== 'playing' || document.pointerLockElement !== canvasEl) return;
+            const s = 0.0022 * getActiveLookSensitivity();
+            playerYaw -= e.movementX * s;
+            playerPitch = Math.max(-1.42, Math.min(1.42, playerPitch - e.movementY * s));
+        });
+
+        canvasEl.addEventListener('mousedown', e => {
+            if (gameState !== 'playing') return;
+            if (document.pointerLockElement !== canvasEl && !showTouch) {
+                try { const pr = canvasEl.requestPointerLock && canvasEl.requestPointerLock(); if (pr && pr.catch) pr.catch(() => {}); } catch (_) {}
+            }
+            if (e.button === 0) isFiring = true;
+            if (e.button === 2) setScopeState(true, 1);
+        });
+        window.addEventListener('mouseup', e => {
+            if (e.button === 0) isFiring = false;
+            if (e.button === 2) setScopeState(false, 0);
+        });
+        canvasEl.addEventListener('contextmenu', e => e.preventDefault());
+
+        const joyEl = document.getElementById('joystick');
+        const knobEl = document.getElementById('joystick-knob');
+        let joyTouchId = null;
+        joyEl.addEventListener('touchstart', e => { e.preventDefault(); joyTouchId = e.changedTouches[0].identifier; }, { passive: false });
+        joyEl.addEventListener('touchmove', e => {
+            e.preventDefault();
+            const rect = joyEl.getBoundingClientRect(), cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2, maxR = rect.width * 0.42;
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const t = e.changedTouches[i];
+                if (t.identifier !== joyTouchId) continue;
+                let dx = t.clientX - cx, dy = t.clientY - cy, d = Math.hypot(dx, dy);
+                if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+                joyX = dx / maxR; joyY = dy / maxR;
+                knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+            }
+        }, { passive: false });
+        function resetJoy(e) {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                if (e.changedTouches[i].identifier === joyTouchId) { joyTouchId = null; joyX = 0; joyY = 0; knobEl.style.transform = 'translate(0px, 0px)'; }
+            }
+        }
+        joyEl.addEventListener('touchend', resetJoy); joyEl.addEventListener('touchcancel', resetJoy);
+
+        const lookZone = document.getElementById('look-zone');
+        let lookTouchId = null, lastLookX = 0, lastLookY = 0;
+        lookZone.addEventListener('touchstart', e => { const t = e.changedTouches[0]; lookTouchId = t.identifier; lastLookX = t.clientX; lastLookY = t.clientY; }, { passive: true });
+        lookZone.addEventListener('touchmove', e => {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const t = e.changedTouches[i];
+                if (t.identifier !== lookTouchId) continue;
+                const dx = t.clientX - lastLookX, dy = t.clientY - lastLookY;
+                lastLookX = t.clientX; lastLookY = t.clientY;
+                const s = 0.0068 * getActiveLookSensitivity();
+                playerYaw -= dx * s; playerPitch = Math.max(-1.42, Math.min(1.42, playerPitch - dy * s));
+            }
+        }, { passive: true });
+        function resetLook(e) { for (let i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === lookTouchId) lookTouchId = null; }
+        lookZone.addEventListener('touchend', resetLook); lookZone.addEventListener('touchcancel', resetLook);
+
+        const fireBtn = document.getElementById('fire-btn');
+        let fireTouchId = null, lastFireX = 0, lastFireY = 0;
+        fireBtn.addEventListener('touchstart', e => {
+            e.preventDefault(); const t = e.changedTouches[0];
+            fireTouchId = t.identifier; lastFireX = t.clientX; lastFireY = t.clientY;
+            isFiring = true; fireBtn.classList.add('active');
+        }, { passive: false });
+        fireBtn.addEventListener('touchmove', e => {
+            e.preventDefault();
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                const t = e.changedTouches[i];
+                if (t.identifier !== fireTouchId) continue;
+                const dx = t.clientX - lastFireX, dy = t.clientY - lastFireY;
+                lastFireX = t.clientX; lastFireY = t.clientY;
+                const s = 0.0075 * getActiveLookSensitivity();
+                playerYaw -= dx * s; playerPitch = Math.max(-1.42, Math.min(1.42, playerPitch - dy * s));
+            }
+        }, { passive: false });
+        function resetFire(e) {
+            for (let i = 0; i < e.changedTouches.length; i++) {
+                if (e.changedTouches[i].identifier === fireTouchId) { fireTouchId = null; isFiring = false; fireBtn.classList.remove('active'); }
+            }
+        }
+        fireBtn.addEventListener('touchend', resetFire); fireBtn.addEventListener('touchcancel', resetFire);
+
+        document.getElementById('btn-reload').addEventListener('touchstart', e => { e.preventDefault(); startReloadFn(); }, { passive: false });
+        document.getElementById('btn-scope').addEventListener('touchstart', e => { e.preventDefault(); cycleMobileScope(); }, { passive: false });
+        document.getElementById('btn-scope').addEventListener('click', e => { e.preventDefault(); cycleMobileScope(); });
+        document.getElementById('btn-toggle-touch').addEventListener('click', () => { showTouch = !showTouch; syncTouchVisibility(); });
+        document.getElementById('btn-pause').addEventListener('click', togglePause);
+        document.getElementById('btn-resume').addEventListener('click', togglePause);
+        document.getElementById('btn-pause-online').addEventListener('click', () => {
+            document.getElementById('pause-screen').style.display = 'none';
+            gameState = 'menu'; isFiring = false; setScopeState(false, 0);
+            setGameMode('online'); showStartScreen();
+        });
+        document.getElementById('btn-restart-pause').addEventListener('click', () => {
+            document.getElementById('pause-screen').style.display = 'none';
+            if (typeof engineStartHandler === 'function') engineStartHandler();
+        });
+        document.getElementById('btn-retry').addEventListener('click', () => {
+            document.getElementById('gameover-screen').style.display = 'none';
+            if (typeof engineStartHandler === 'function') engineStartHandler();
+        });
+        document.getElementById('btn-fps-lock').addEventListener('click', () => {
+            lock60FPS = !lock60FPS;
+            const btn = document.getElementById('btn-fps-lock');
+            btn.textContent = lock60FPS ? '60 FPS' : 'أقصى حد';
+            btn.className = `hud-panel hover:bg-slate-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer ${lock60FPS ? 'text-amber-300' : 'text-emerald-300'}`;
+        });
+        document.getElementById('btn-gfx').addEventListener('click', () => {
+            gfxMode = gfxMode === 'low' ? 'balanced' : 'low';
+            adaptiveScale = 1.0;
+            document.getElementById('btn-gfx').textContent = gfxMode === 'low' ? '⚡ خفيف' : '✨ متوازن';
+            applyRendererQualityFn();
+            rebuildBotVisualsFn();
+        });
+        document.getElementById('sens-slider').addEventListener('input', e => {
+            sensitivity = parseFloat(e.target.value) || 1.6;
+            document.getElementById('sens-val').textContent = `${sensitivity.toFixed(1)}x`;
+        });
+        document.getElementById('scope-sens-slider').addEventListener('input', e => {
+            scopedSensitivityScale = parseFloat(e.target.value) || 0.55;
+            document.getElementById('scope-sens-val').textContent = `${scopedSensitivityScale.toFixed(2)}x`;
+        });
+        document.getElementById('btn-scoreboard').addEventListener('click', () => { renderScoreboard(); document.getElementById('scoreboard-modal').style.display = 'flex'; });
+        document.getElementById('btn-close-scoreboard').addEventListener('click', () => { document.getElementById('scoreboard-modal').style.display = 'none'; });
+    })();
+    </script>
+</body>
+</html>
